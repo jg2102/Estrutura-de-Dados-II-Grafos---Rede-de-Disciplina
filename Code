@@ -1,0 +1,162 @@
+from collections import deque
+from typing import Dict, Set, List, Optional, Iterable
+
+class CycleError(Exception):
+    """Exceção lançada quando um ciclo é detectado na rede de disciplinas."""
+    pass
+
+class RedeDisciplinas:
+    """
+    Representa uma rede de disciplinas como um grafo dirigido.
+    Cada vértice é uma disciplina (str) e cada aresta representa um pré-requisito.
+    A aresta A -> B indica que A é pré-requisito direto de B.
+    """
+
+    def __init__(self, disciplinas: Optional[Iterable[str]] = None):
+        self._pre_reqs: Dict[str, Set[str]] = {}
+        if disciplinas:
+            for d in disciplinas:
+                self.adicionar_disciplina(d)
+
+    # --- Gerenciamento de Disciplinas ---
+    def adicionar_disciplina(self, disciplina: str) -> None:
+        if disciplina not in self._pre_reqs:
+            self._pre_reqs[disciplina] = set()
+
+    def remover_disciplina(self, disciplina: str) -> None:
+        if disciplina in self._pre_reqs:
+            del self._pre_reqs[disciplina]
+            for deps in self._pre_reqs.values():
+                deps.discard(disciplina)
+
+    # --- Gerenciamento de Pré-requisitos ---
+    def adicionar_pre_requisito(self, pre: str, disciplina: str) -> None:
+        self.adicionar_disciplina(pre)
+        self.adicionar_disciplina(disciplina)
+        self._pre_reqs[disciplina].add(pre)
+
+    def remover_pre_requisito(self, pre: str, disciplina: str) -> None:
+        if disciplina in self._pre_reqs:
+            self._pre_reqs[disciplina].discard(pre)
+
+    # --- Consultas ---
+    def disciplinas(self) -> List[str]:
+        return list(self._pre_reqs.keys())
+
+    def prerequisitos_diretos(self, disciplina: str) -> List[str]:
+        if disciplina not in self._pre_reqs:
+            raise KeyError(f"Disciplina desconhecida: {disciplina}")
+        return list(self._pre_reqs[disciplina])
+
+    def todos_prerequisitos(self, disciplina: str) -> List[str]:
+        if disciplina not in self._pre_reqs:
+            raise KeyError(f"Disciplina desconhecida: {disciplina}")
+        vistos = set()
+        pilha = list(self._pre_reqs[disciplina])
+        while pilha:
+            atual = pilha.pop()
+            if atual in vistos:
+                continue
+            vistos.add(atual)
+            pilha.extend(self._pre_reqs.get(atual, set()))
+        return list(vistos)
+
+    def existe_dependencia(self, a: str, b: str) -> bool:
+        if a not in self._pre_reqs or b not in self._pre_reqs:
+            return False
+        pilha = list(self._pre_reqs[b])
+        visitados = set()
+        while pilha:
+            atual = pilha.pop()
+            if atual == a:
+                return True
+            if atual in visitados:
+                continue
+            visitados.add(atual)
+            pilha.extend(self._pre_reqs.get(atual, set()))
+        return False
+
+    # --- Ciclos e Ordenação ---
+    def tem_ciclo(self) -> bool:
+        try:
+            self.ordenacao_topologica()
+            return False
+        except CycleError:
+            return True
+
+    def ordenacao_topologica(self) -> List[str]:
+        in_degree = {n: len(prs) for n, prs in self._pre_reqs.items()}
+        fila = deque([n for n, d in in_degree.items() if d == 0])
+        ordem = []
+
+        reverse_adj = {n: set() for n in self._pre_reqs}
+        for n, prs in self._pre_reqs.items():
+            for p in prs:
+                reverse_adj[p].add(n)
+
+        while fila:
+            atual = fila.popleft()
+            ordem.append(atual)
+            for dependente in reverse_adj.get(atual, set()):
+                in_degree[dependente] -= 1
+                if in_degree[dependente] == 0:
+                    fila.append(dependente)
+
+        if len(ordem) != len(self._pre_reqs):
+            raise CycleError("Ciclo detectado na grade de disciplinas.")
+        return ordem
+
+    # --- Planejamento de Estudos ---
+    def plano_de_estudo_para(self, alvo: str) -> List[str]:
+        if alvo not in self._pre_reqs:
+            raise KeyError(f"Disciplina desconhecida: {alvo}")
+        necessario = set(self.todos_prerequisitos(alvo))
+        necessario.add(alvo)
+
+        sub_prs = {n: {p for p in self._pre_reqs.get(n, set()) if p in necessario} for n in necessario}
+        in_degree = {n: len(prs) for n, prs in sub_prs.items()}
+        fila = deque([n for n, d in in_degree.items() if d == 0])
+        ordem = []
+
+        reverse_adj = {n: set() for n in sub_prs}
+        for n, prs in sub_prs.items():
+            for p in prs:
+                reverse_adj[p].add(n)
+
+        while fila:
+            atual = fila.popleft()
+            ordem.append(atual)
+            for dependente in reverse_adj.get(atual, set()):
+                in_degree[dependente] -= 1
+                if in_degree[dependente] == 0:
+                    fila.append(dependente)
+
+        if len(ordem) != len(sub_prs):
+            raise CycleError("Ciclo detectado na sub-rede necessária.")
+        return ordem
+
+    def progressao_por_niveis_para(self, alvo: str) -> List[Set[str]]:
+        ordem = self.plano_de_estudo_para(alvo)
+        necessario = set(ordem)
+        sub_prs = {n: {p for p in self._pre_reqs.get(n, set()) if p in necessario} for n in necessario}
+        in_degree = {n: len(ps) for n, ps in sub_prs.items()}
+
+        niveis = []
+        disponiveis = {n for n, d in in_degree.items() if d == 0}
+        processados = set()
+
+        while disponiveis:
+            niveis.append(set(disponiveis))
+            proximos = set()
+            for n in disponiveis:
+                processados.add(n)
+                for m in necessario:
+                    if n in sub_prs.get(m, set()):
+                        in_degree[m] -= 1
+                        if in_degree[m] == 0:
+                            proximos.add(m)
+            disponiveis = proximos - processados
+        return niveis
+
+    def __repr__(self) -> str:
+        return f"RedeDisciplinas({len(self._pre_reqs)} disciplinas)"
